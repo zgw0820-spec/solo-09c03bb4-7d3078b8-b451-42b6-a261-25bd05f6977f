@@ -24,6 +24,13 @@ from pydantic import BaseModel, Field
 from . import config, trace as trace_mod
 from .debug_pipe import DebugPipeManager
 from .drill import DrillSession
+from .event_reader import (
+    MAX_DELAY_MS,
+    MODE_LEGACY,
+    MODE_TAIL,
+    VALID_MODES,
+    EventReaderManager,
+)
 from .storage import Storage, iso_ms, now_ms
 
 config.ensure_dirs()
@@ -33,6 +40,12 @@ app = FastAPI(title="过磅采集排障平台", version=config.APP_VERSION)
 storage = Storage(config.DB_PATH)
 pipe = DebugPipeManager(size=config.DEBUG_PIPE_SIZE, log_path=config.DEBUG_LOG_PATH)
 session = DrillSession(storage, pipe)
+# 地磅事件 JSONL 读取器：默认新方式（尾部块读），可在进程运行中切换旧方式
+event_reader = EventReaderManager(
+    config.SCALE_EVENTS_PATH,
+    default_mode=config.EVENT_READER_MODE,
+    block_size=config.EVENT_READER_BLOCK_SIZE,
+)
 
 _START_MONO = time.monotonic()
 _START_WALL = now_ms()
@@ -51,6 +64,10 @@ class StracerReq(BaseModel):
 
 class ReplayReq(BaseModel):
     ticket_no: str | None = None
+
+
+class ReaderModeReq(BaseModel):
+    mode: str = Field(description="读取方式：tail(新方式/尾部块读) 或 legacy(旧方式/整文件读入)")
 
 
 # ---------------- 核心受理路径 ----------------
@@ -156,7 +173,9 @@ async def health() -> dict[str, Any]:
 async def status() -> dict[str, Any]:
     tickets = storage.count_tickets()
     receipts = storage.count_receipts()
-    scale = _read_scale_tail(limit=1)
+    # 排障页每秒轮询：始终走新方式尾部块读只取 1 条，避免刷新把整份日志读入。
+    # 注意这里刻意不跟随旧方式开关——旧方式的整文件读取只在显式事件查询时发生。
+    tail_one = await asyncio.to_thread(event_reader.query, 1, MODE_TAIL, 0)
     return {
         "pid": os.getpid(),
         "hostname": os.uname().nodename,
@@ -169,8 +188,10 @@ async def status() -> dict[str, Any]:
             "pending_receipts": max(0, tickets - receipts),
         },
         "debug_pipe": pipe.snapshot(),
-        "scale_last_event": scale[-1] if scale else None,
+        "scale_last_event": tail_one.events[-1] if tail_one.events else None,
         "scale_control_url": config.SCALE_CONTROL_URL,
+        # 追加字段（原响应字段全部保留）：当前读取方式开关 + 最近一次事件查询统计
+        "event_reader": event_reader.snapshot(),
         "server_ms": now_ms(),
     }
 
@@ -186,30 +207,58 @@ async def get_tickets(limit: int = 30) -> dict[str, Any]:
 
 
 @app.get("/api/scale/events")
-async def scale_events(limit: int = 50) -> dict[str, Any]:
-    return {"events": _read_scale_tail(min(limit, 500))}
+async def scale_events(limit: int = 50, mode: str | None = None,
+                       delay_ms: int = 0) -> dict[str, Any]:
+    """最近地磅事件（默认最近 50 条）。
+
+    - ``mode`` 缺省：使用运行中可切换的读取方式开关（``/api/event-reader/mode``）；
+      显式传 ``tail`` / ``legacy`` 可单次指定方式、不改开关。
+    - ``delay_ms``：在读取线程内注入模拟慢查询延迟（上限 MAX_DELAY_MS 毫秒），
+      用于现场对比「慢查询期间新单回执是否被拖慢」。
+    - 新方式(tail)在线程中执行，不占事件循环；旧方式(legacy)保留「在事件循环上
+      整文件读入」的原始行为，以真实复现日志变大后刷新拖慢回执的现象。
+    """
+    # 仅做参数校验，真正读取在下面按方式分流
+    limit = min(max(1, limit), 500)
+    delay_ms = min(max(0, int(delay_ms or 0)), MAX_DELAY_MS)
+    if mode is not None and mode not in VALID_MODES:
+        raise HTTPException(status_code=400,
+                            detail=f"invalid mode={mode!r}, valid={list(VALID_MODES)}")
+    use_mode = mode or event_reader.mode
+
+    if use_mode == MODE_TAIL:
+        # 新方式：工作线程内反向块读，慢查询也不会阻塞事件循环，
+        # 新单的 HTTP 回执可以在查询返回前正常发出。
+        result = await asyncio.to_thread(event_reader.query, limit, MODE_TAIL, delay_ms)
+    else:
+        # 旧方式：保留历史行为——同步在事件循环线程上把整份日志读入。
+        # 大文件 + 慢查询期间，事件循环被占住，新单回执只能排队等待。
+        result = event_reader.query(limit=limit, mode=MODE_LEGACY, delay_ms=delay_ms)
+
+    stats = result.stats
+    return {
+        # 沿用原响应格式：events 仍是事件数组
+        "events": result.events,
+        "receipt_latency": result.receipt_latency,
+        "event_reader": event_reader.snapshot(),
+        "query": stats.to_dict(),
+    }
 
 
-def _read_scale_tail(limit: int = 20) -> list[dict[str, Any]]:
-    """读取模拟地磅写出的事件 JSONL（compose 共享 ./data 卷；本机直跑同目录）。"""
-    p = Path(config.SCALE_EVENTS_PATH)
-    if not p.exists():
-        return []
+# ---------------- 地磅事件读取方式开关（运行中切换，进程不重启） ----------------
+@app.get("/api/event-reader/mode")
+async def get_reader_mode() -> dict[str, Any]:
+    return event_reader.snapshot()
+
+
+@app.post("/api/event-reader/mode")
+def set_reader_mode(req: ReaderModeReq) -> dict[str, Any]:
     try:
-        with p.open("r", encoding="utf-8") as fh:
-            lines = fh.readlines()[-limit:]
-    except OSError:
-        return []
-    out = []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            out.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return out
+        current = event_reader.set_mode(req.mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    storage.log_event("event_reader_mode_switched", f"mode={current}")
+    return {"ok": True, "action": "event_reader_mode_set", "event_reader": event_reader.snapshot()}
 
 
 # ---------------- 调试输出控制（网页在线开关） ----------------

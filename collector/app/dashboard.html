@@ -110,6 +110,54 @@
     <div class="card"><div class="label">地磅最近事件</div><div class="value small" id="cScale">—</div><div class="hint" id="cScaleHint">scale-events.jsonl</div></div>
   </section>
 
+  <!-- 地磅事件读取方式：新旧对比（运行中切换） -->
+  <section class="panel" style="margin-top:14px">
+    <h2>🗂️ 地磅事件读取方式 · 新旧对比 <span class="tag">运行中切换，采集进程不重启 ｜ 日志 <code>scale-events.jsonl</code></span></h2>
+    <div class="btnrow" style="align-items:center">
+      <button class="ok" id="btnModeTail">切换到新方式（尾部块读 tail）</button>
+      <button class="warn" id="btnModeLegacy">切换到旧方式（整文件读入 legacy）</button>
+      <span class="badge" id="readerModeBadge">当前方式 —</span>
+      <label class="muted" style="font-size:12px">条数
+        <select id="evLimit"><option>20</option><option selected>50</option><option>100</option><option>200</option></select>
+      </label>
+      <label class="muted" style="font-size:12px">模拟慢查询
+        <select id="evDelay">
+          <option value="0">不注入</option>
+          <option value="1000">1 s</option>
+          <option value="3000" selected>3 s</option>
+          <option value="5000">5 s</option>
+        </select>
+      </label>
+      <button class="primary" id="btnQueryTail">用新方式查询</button>
+      <button id="btnQueryLegacy">用旧方式查询</button>
+      <button id="btnQueryCurrent">按当前方式查询</button>
+    </div>
+    <div class="btnstatus" id="readerStatus">新方式只显示以换行结束的完整记录；日志改名轮转后只看新文件，新文件为空显示无事件。慢查询期间可观察新单回执是否被拖慢。</div>
+    <div class="twocol" style="margin-top:12px">
+      <div class="snap after">
+        <h3>本次查询统计</h3>
+        <div class="kv" id="queryKv"><span class="k">提示</span><span class="muted">点击上方任一查询按钮；重点对比两种方式的「本次读入字节」。</span></div>
+      </div>
+      <div class="snap">
+        <h3>同期地磅回执耗时（本次返回事件中的回执）</h3>
+        <div class="kv" id="latencyKv"><span class="k">提示</span><span class="muted">查询后显示 min / avg / p95 / max（latency_ms）。</span></div>
+        <div class="footer-note" style="margin-top:6px">
+          慢查询验证：先用「旧方式 + 3s」发起查询，查询未返回时新单回执会被拖住；
+          再用「新方式 + 3s」发起查询，查询期间新单仍能立即收到回执（可在右侧最近回执/事件时间核对）。
+        </div>
+      </div>
+    </div>
+    <div style="margin-top:12px">
+      <div class="label muted" style="font-size:11px;margin-bottom:6px">最近地磅事件（仅完整记录，最多 50 条预览）</div>
+      <div class="scroll" style="max-height:260px">
+        <table>
+          <thead><tr><th>时间</th><th>kind</th><th>过磅单号</th><th>回执单号</th><th>回执耗时ms</th><th>worker</th></tr></thead>
+          <tbody id="eventRows"><tr><td colspan="6" class="muted">尚未查询</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
   <div class="grid cols" style="margin-top:14px">
     <div>
       <!-- 演练控制 -->
@@ -444,9 +492,88 @@ async function refreshEvidence() {
   } catch (e) { /* ignore */ }
 }
 
+// ---------------- 地磅事件读取方式：新旧对比 ----------------
+function renderReaderBadge(er) {
+  if (!er) return;
+  const isTail = er.mode === 'tail';
+  $('readerModeBadge').innerHTML = (isTail
+    ? '<span class="dot ok"></span>当前方式 <b>tail 新方式（尾部块读）</b>'
+    : '<span class="dot warn"></span>当前方式 <b>legacy 旧方式（整文件读入）</b>')
+    + ` ｜ 切换 ${er.switch_count} 次 ｜ 块 ${er.block_size}B`;
+}
+
+function renderQueryResult(d) {
+  const q = d.query || {}, rl = d.receipt_latency || {};
+  const modeBadge = q.mode === 'tail'
+    ? '<span class="pill ok">tail 新方式</span>' : '<span class="pill warn">legacy 旧方式</span>';
+  const flags = [
+    q.rotated ? '<span class="pill info">检测到日志轮转（只看新文件）</span>' : '',
+    q.truncated ? '<span class="pill info">文件被截断</span>' : '',
+    q.empty_file ? '<span class="pill warn">新文件为空：无事件</span>' : '',
+    q.skipped_partial_lines ? `<span class="pill warn">丢弃未结束半行 ×${q.skipped_partial_lines}</span>` : '',
+    q.simulated_delay_ms ? `<span class="pill bad">模拟慢查询 ${q.simulated_delay_ms} ms</span>` : '',
+  ].join(' ');
+  $('queryKv').innerHTML = `
+    <span class="k">读取方式</span><span>${modeBadge} ${flags}</span>
+    <span class="k">本次读入字节</span><span class="mono" style="font-size:16px;font-weight:700;color:${q.mode==='tail'?'var(--ok)':'var(--warn)'}">${q.bytes_read} B</span>
+    <span class="k">日志文件大小</span><span class="mono">${q.file_size} B（inode ${q.file_inode ?? '—'}）</span>
+    <span class="k">读取块数 / 记录</span><span class="mono">${q.blocks_read} 块 ｜ 完整记录 ${q.complete_records} 条 ｜ 坏行/空行 ${q.skipped_blank_or_bad_json}</span>
+    <span class="k">查询耗时</span><span class="mono">${q.elapsed_ms} ms（含模拟延迟 ${q.simulated_delay_ms} ms）</span>
+    <span class="k">文件状态</span><span>${q.file_exists ? '存在' : '不存在'}${q.empty_file ? ' · 空文件 → 无事件' : ''}${q.error ? ' · 错误 ' + esc(q.error) : ''}</span>`;
+
+  $('latencyKv').innerHTML = rl.count ? `
+    <span class="k">回执样本</span><span class="mono">${rl.count} 条回执事件</span>
+    <span class="k">最小耗时</span><span class="mono">${rl.min_ms} ms</span>
+    <span class="k">平均耗时</span><span class="mono">${rl.avg_ms} ms</span>
+    <span class="k">P95 耗时</span><span class="mono">${rl.p95_ms} ms</span>
+    <span class="k">最大耗时</span><span class="mono" style="color:var(--warn)">${rl.max_ms} ms</span>`
+    : '<span class="k">提示</span><span class="muted">本次事件中没有回执类记录</span>';
+
+  const rows = (d.events || []).slice(-50).reverse().map(e => `<tr>
+    <td class="mono">${esc(e.ts_iso || '')}</td>
+    <td><span class="pill info">${esc(e.kind || '')}</span></td>
+    <td class="mono">${esc(e.ticket_no || '')}</td>
+    <td class="mono">${esc(e.receipt_no || '')}</td>
+    <td class="mono" style="color:${(e.latency_ms||0) > 1000 ? 'var(--bad)' : 'inherit'}">${e.latency_ms ?? ''}</td>
+    <td class="mono">${esc(e.worker ?? '')}</td></tr>`).join('');
+  $('eventRows').innerHTML = rows || '<tr><td colspan="6" class="muted">无事件（空文件或无完整记录）</td></tr>';
+}
+
+async function runEventQuery(mode) {
+  const limit = parseInt($('evLimit').value, 10);
+  const delay = parseInt($('evDelay').value, 10);
+  const params = new URLSearchParams({ limit: String(limit), delay_ms: String(delay) });
+  if (mode) params.set('mode', mode);
+  $('readerStatus').textContent = '查询中…' + (delay ? `（已注入 ${delay} ms 慢查询，此时可观察新单回执是否仍能返回）` : '');
+  const t0 = performance.now();
+  try {
+    const d = await api('GET', '/api/scale/events?' + params.toString());
+    const wall = Math.round(performance.now() - t0);
+    renderQueryResult(d);
+    renderReaderBadge(d.event_reader);
+    $('readerStatus').textContent =
+      `查询返回：方式=${d.query.mode}，读入 ${d.query.bytes_read} B / 文件 ${d.query.file_size} B，`
+      + `往返 ${wall} ms。新旧方式各查一次即可对比读入字节（新方式应不到旧方式的十分之一）。`;
+  } catch (e) {
+    $('readerStatus').textContent = '查询失败：' + e.message;
+  }
+}
+
+$('btnQueryTail').onclick = () => runEventQuery('tail');
+$('btnQueryLegacy').onclick = () => runEventQuery('legacy');
+$('btnQueryCurrent').onclick = () => runEventQuery(null);
+$('btnModeTail').onclick = () => action(async () => {
+  const r = await api('POST', '/api/event-reader/mode', { mode: 'tail' });
+  renderReaderBadge(r.event_reader);
+}, '正在切换到新方式 tail…');
+$('btnModeLegacy').onclick = () => action(async () => {
+  const r = await api('POST', '/api/event-reader/mode', { mode: 'legacy' });
+  renderReaderBadge(r.event_reader);
+}, '正在切换到旧方式 legacy…');
+
 async function refreshAll() {
   try {
-    const s = await api('GET', '/api/status'); renderStatus(s);
+    const s = await api('GET', '/api/status'); renderStatus(s); renderReaderBadge(s.event_reader);
   } catch (e) { $('pid').textContent = '离线'; $('pidDot').className = 'dot bad'; }
   try {
     const cmp = await api('GET', '/api/drill/comparison'); renderComparison(cmp);

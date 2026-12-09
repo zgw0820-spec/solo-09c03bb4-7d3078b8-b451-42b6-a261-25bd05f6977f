@@ -15,3 +15,6 @@ reports/drill-result-*.json
 # OS/editor
 .DS_Store
 *.swp
+
+# Locally generated large sample event logs (regenerate via scripts/gen_sample_logs.py)
+samples/

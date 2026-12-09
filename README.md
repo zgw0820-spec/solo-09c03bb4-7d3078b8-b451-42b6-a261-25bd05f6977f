@@ -96,6 +96,7 @@ POST /api/tickets
 │   └── app/
 │       ├── main.py             # FastAPI 路由：受理、排障页、控制、演练、strace
 │       ├── dashboard.html      # 排障页（单文件原生 JS，中文控制台）
+│       ├── event_reader.py     # 地磅事件新旧读取方式：legacy 整文件 / tail 尾部反向块读 + 运行中开关
 │       ├── debug_pipe.py       # 调试管道：pipe/读线程暂停/写满阻塞/停用唤醒/换代
 │       ├── storage.py          # SQLite：tickets 主键幂等、receipts、drill_events
 │       ├── drill.py            # 演练状态机、前后对照快照、补齐判定、重报核验
@@ -105,6 +106,8 @@ POST /api/tickets
 │   └── scale_sim.py            # 模拟地磅：持续报送 + 事件流 + :8081 重报控制口
 ├── scripts/
 │   ├── run_drill.py            # 端到端演练驱动器（标准库，compose/本机通用）
+│   ├── gen_sample_logs.py      # 本地生成约 16MiB / 128MiB 地磅事件 JSONL 样例
+│   ├── verify_event_reader.py  # 新旧读取方式 31 项端到端验证（轮转/空文件/半行/慢查询并发）
 │   ├── compose_drill.sh        # Docker Compose 一键演练包装
 │   ├── native_run.sh           # 无 Docker 本机试跑（venv + 解包 strace 外部包装）
 │   └── native_stop.sh
@@ -217,7 +220,8 @@ bash scripts/native_stop.sh           # 停止
 | `GET /api/drill/traces` / `/trace/analyze?name=` / `/trace/raw?name=` | trace 清单、结构化解析、原始日志 |
 | `POST /api/drill/replay-original` `{ticket_no?}` | 经地磅控制口触发重报并核验去重 |
 | `GET /api/drill/state` / `/comparison` | 演练状态机与前后对照（PID/单号/条数/耗时/verdict） |
-| `GET /api/receipts` / `/api/tickets` / `/api/scale/events` | 明细与地磅事件流 |
+| `GET /api/receipts` / `/api/tickets` / `/api/scale/events` | 明细与地磅事件流（事件端点支持 `mode=tail|legacy`、`delay_ms`，返回本次读入字节与同期回执耗时，见第 11 节） |
+| `GET/POST /api/event-reader/mode` | 运行中切换地磅事件读取方式（`tail` 新方式 / `legacy` 旧方式），进程不重启 |
 | `http://localhost:8081/control/replay`（scale 容器） | 模拟地磅控制口：`POST {ticket_no, weight_kg}` 触发本人重报 |
 
 ---
@@ -276,4 +280,69 @@ bash scripts/compose_drill.sh
 # 本机无 Docker（已在本环境验证通过）
 bash scripts/native_run.sh
 cat "$(ls -t reports/drill-report-*.md | head -1)"
+```
+
+---
+
+## 11. 地磅事件读取：新旧方式运行中切换（大日志少读字节、慢查询不拖回执）
+
+值班员在排障页查看最近的地磅事件。旧方式每次刷新都把整个
+`data/scale-events.jsonl` 读入内存（`readlines`）再取最后 N 行——日志越长
+读入越多，并且这个读取跑在事件循环线程上，慢查询会直接拖住新单回执。
+
+新增 `collector/app/event_reader.py` 提供两种**可在采集进程运行中切换**的方式，
+排障页新增「🗂️ 地磅事件读取方式 · 新旧对比」面板：
+
+| 维度 | 旧方式 `legacy` | 新方式 `tail`（默认） |
+|---|---|---|
+| 读取动作 | 整文件 `readlines`，读入字节 = 文件大小 | 从 EOF 按 64 KiB 块反向读取，凑够 N 条即停 |
+| 完整记录 | 末尾半行不展示 | **只返回以 `\n` 结束的完整记录**；正在写入的半行、块边界残行一律不返回 |
+| 日志轮转 | — | 每次按路径重新 `open`，改名轮转后**只看新文件**；新文件为空 → 无事件、读入 0 字节 |
+| 执行位置 | 事件循环线程（保留历史行为，真实复现拖慢） | AnyIO 工作线程，**慢查询期间新单仍能在查询返回前收到回执** |
+| 运行中切换 | `POST /api/event-reader/mode {"mode":"legacy"}` | `POST ... {"mode":"tail"}`（也可在事件端点单次 `?mode=` 指定，不改开关） |
+
+### 11.1 API 与响应（沿用原格式，仅追加字段）
+
+- `GET /api/scale/events?limit=50&mode=tail|legacy&delay_ms=3000`
+  保留原 `events` 数组；追加：
+  - `query`：`mode`、**`bytes_read`（本次读入日志字节）**、`blocks_read`、
+    `elapsed_ms`、`file_size`/`file_inode`、`rotated`/`truncated`/`empty_file`、
+    `complete_records`、`skipped_partial_lines` 等；
+  - `receipt_latency`：**同期地磅回执耗时**，基于本次返回事件中的
+    `receipt`/`replay_receipt` 计算 `count/min/avg/p95/max`（`latency_ms`）；
+  - `event_reader`：当前方式开关、块大小、累计切换次数、最近一次查询统计。
+- `GET /api/status`：原字段全部保留，追加 `event_reader`；其 `scale_last_event`
+  改为始终走新方式尾部块读 1 条——**即使开关切到旧方式，每秒轮询也不会整文件读入**。
+- `GET/POST /api/event-reader/mode`：读取/切换方式（非法值返回 400）。
+- `delay_ms`（上限 10000 ms）在读取线程内注入模拟慢查询，用于现场对比慢查询期间
+  新单回执是否被拖慢。
+
+### 11.2 本地生成大日志样例（约 16 MiB / 128 MiB）
+
+```bash
+# 标准库即可，生成 samples/scale-events-{16,128}MiB.jsonl（字段与真实地磅事件一致）
+python3 -I scripts/gen_sample_logs.py
+# 或直接安装为采集器读取的事件文件：
+python3 -I scripts/gen_sample_logs.py --install data/scale-events.jsonl --size-mib 128
+```
+
+### 11.3 实测结果（本机真实 HTTP 端到端，`scripts/verify_event_reader.py`，31/31 PASS）
+
+首次各查最近 50 条，新方式读入字节均不到旧方式的十分之一：
+
+| 日志大小 | 旧方式读入 | 新方式读入 | 比例 | 新方式块数 |
+|---|---:|---:|---:|---:|
+| 16 MiB（16,777,464 B，59,709 行） | 16,777,464 B | **65,536 B** | 0.39%（约 1/256） | 1 |
+| 128 MiB（134,217,831 B，477,665 行） | 134,217,831 B（查询 428 ms） | **65,536 B**（0.47 ms） | 0.05%（约 1/2048） | 1 |
+
+其余关键验证：新方式丢弃文件末尾未结束半行（`skipped_partial_lines=1`，只返回 50 条
+完整记录）；日志改名轮转 + 新文件为空时返回无事件、`bytes_read=0`、`rotated=true`；
+注入 3 s 慢查询时，**新方式下新单回执 3 ms 返回（查询 3.0 s 才返回），旧方式下
+回执被拖住 2604 ms**；切换方式前后采集器 PID 不变（原进程运行中切换）。
+
+```bash
+# 函数级（无需起服务，自动生成样例）
+python3 -I scripts/verify_event_reader.py --unit-only
+# 端到端（先启动采集器，例如 docker compose up -d 或本机 uvicorn）
+python3 -I scripts/verify_event_reader.py --base-url http://127.0.0.1:8000 --data-dir ./data
 ```

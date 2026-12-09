@@ -26,6 +26,15 @@ DEBUG_PIPE_SIZE = int(os.environ.get("DEBUG_PIPE_SIZE", "4096"))
 # strace 采集默认时长
 STRACE_SECONDS = int(os.environ.get("STRACE_SECONDS", "16"))
 
+# 地磅事件日志读取方式（采集进程运行中仍可通过 API 切换）：
+#   tail   新方式：从尾部按块反向读取，只返回以换行结束的完整记录（默认）
+#   legacy 旧方式：每次刷新把整个日志读入内存
+EVENT_READER_MODE = os.environ.get("EVENT_READER_MODE", "tail").strip().lower()
+# 新方式单次反向读取的块大小（字节）
+EVENT_READER_BLOCK_SIZE = int(os.environ.get("EVENT_READER_BLOCK_SIZE", str(64 * 1024)))
+# 排障页“模拟慢查询”的默认延迟（毫秒）；仅用于演示慢查询期间新单回执是否被拖慢
+EVENT_READER_DEMO_DELAY_MS = int(os.environ.get("EVENT_READER_DEMO_DELAY_MS", "3000"))
+
 APP_VERSION = "1.0.0"
 
 

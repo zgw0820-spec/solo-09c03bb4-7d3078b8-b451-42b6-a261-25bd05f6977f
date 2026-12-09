@@ -25,6 +25,10 @@ services:
       SCALE_CONTROL_URL: http://scale:8081
       DEBUG_PIPE_SIZE: "4096"          # 调试管道容量压到最小页大小，便于快速写满
       SCALE_RATE_HINT: "6"
+      # 地磅事件读取方式：tail=新方式（尾部块读、运行中可经 API 切换到 legacy 旧方式）
+      EVENT_READER_MODE: "tail"
+      EVENT_READER_BLOCK_SIZE: "65536"
+      EVENT_READER_DEMO_DELAY_MS: "3000"
     volumes:
       - ./data:/data                   # SQLite 归档、scale 事件、strace 日志
     # 网页触发 strace -p 1 附加采集器需要 ptrace 能力
