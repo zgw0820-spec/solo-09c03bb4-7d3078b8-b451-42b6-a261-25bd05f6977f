@@ -1,0 +1,34 @@
+[
+  {
+    "mono_offset": 15.146,
+    "blocked": 24,
+    "pending": 24,
+    "oldest_block_ms": 6501,
+    "archive": 78,
+    "receipts": 54
+  },
+  {
+    "mono_offset": 15.65,
+    "blocked": 24,
+    "pending": 24,
+    "oldest_block_ms": 7004,
+    "archive": 78,
+    "receipts": 54
+  },
+  {
+    "mono_offset": 16.152,
+    "blocked": 24,
+    "pending": 24,
+    "oldest_block_ms": 7507,
+    "archive": 78,
+    "receipts": 54
+  },
+  {
+    "mono_offset": 16.655,
+    "blocked": 24,
+    "pending": 24,
+    "oldest_block_ms": 8010,
+    "archive": 78,
+    "receipts": 54
+  }
+]

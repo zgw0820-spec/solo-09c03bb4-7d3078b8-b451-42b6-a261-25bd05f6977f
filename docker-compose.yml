@@ -1,0 +1,91 @@
+# 过磅单采集排障演练 —— Docker Compose
+#
+# 启动整套演练：
+#   docker compose up -d --build
+#   浏览器打开 http://localhost:8000   （FastAPI 排障页）
+#
+# 一键自动演练（卡单 -> strace -> 停用调试输出 -> 补齐回执 -> 重跑去重 -> 恢复调试）：
+#   docker compose --profile drill run --rm drill
+# 报告写到 ./reports/drill-report-*.md，原始 strace 在 ./reports/artifacts/
+#
+# 也可以在网页上手动按顺序点按钮完成同样的演练。
+
+services:
+  collector:
+    build:
+      context: .
+      dockerfile: collector/Dockerfile
+    image: wb-platform:latest
+    container_name: wb-collector
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      DATA_DIR: /data
+      SCALE_CONTROL_URL: http://scale:8081
+      DEBUG_PIPE_SIZE: "4096"          # 调试管道容量压到最小页大小，便于快速写满
+      SCALE_RATE_HINT: "6"
+    volumes:
+      - ./data:/data                   # SQLite 归档、scale 事件、strace 日志
+    # 网页触发 strace -p 1 附加采集器需要 ptrace 能力
+    cap_add:
+      - SYS_PTRACE
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3).status == 200 else 1)"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+      start_period: 5s
+
+  scale:
+    image: wb-platform:latest
+    build:
+      context: .
+      dockerfile: collector/Dockerfile
+    container_name: wb-scale
+    restart: unless-stopped
+    command: ["python", "scale/scale_sim.py"]
+    environment:
+      COLLECTOR_URL: http://collector:8000
+      CONTROL_PORT: "8081"
+      DATA_DIR: /data
+      SCALE_ID: "WB01"
+      SCALE_RATE: "6"                  # 每秒报送约 6 张过磅单
+      SCALE_WORKERS: "24"             # 并发报送线程（卡单时形成积压）
+    ports:
+      - "8081:8081"                    # 模拟地磅的控制口（手动触发重报 / 看地磅视角计数）
+    volumes:
+      - ./data:/data
+    depends_on:
+      collector:
+        condition: service_healthy
+
+  # 一次性自动演练驱动器（不会随 docker compose up 自动启动）
+  drill:
+    image: wb-platform:latest
+    build:
+      context: .
+      dockerfile: collector/Dockerfile
+    container_name: wb-drill
+    profiles: ["drill"]
+    command:
+      - python
+      - scripts/run_drill.py
+      - --base-url
+      - http://collector:8000
+      - --scale-control-url
+      - http://scale:8081
+      - --data-dir
+      - /data
+      - --report-dir
+      - /reports
+    environment:
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
+      - ./reports:/reports
+    depends_on:
+      collector:
+        condition: service_healthy
+      scale:
+        condition: service_started

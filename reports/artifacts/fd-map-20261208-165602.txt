@@ -1,0 +1,20 @@
+# /proc/self/fd snapshot at 1796748962.217 pid=1464
+   0 -> /dev/null
+   1 -> /workspace/reports/artifacts/collector.log
+   2 -> /workspace/reports/artifacts/collector.log
+   3 -> /workspace/data/archive.db
+   4 -> /workspace/data/archive.db-wal
+   5 -> /workspace/data/archive.db-shm
+   6 -> pipe:[1348129649]
+   7 -> pipe:[1348129649]
+   8 -> /workspace/data/debug-pipe.log
+   9 -> anon_inode:[eventpoll]
+  10 -> socket:[1348132965]
+  11 -> socket:[1348132966]
+  12 -> socket:[1348127464]
+  13 -> socket:[1348129792]
+  14 -> socket:[1348133628]
+  15 -> socket:[1348134654]
+  16 -> socket:[1348136055]
+  17 -> socket:[1348136059]
+  18 -> <readlink error: [Errno 2] No such file or directory: '/proc/1464/fd/18'>

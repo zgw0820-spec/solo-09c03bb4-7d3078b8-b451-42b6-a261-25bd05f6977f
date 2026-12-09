@@ -1,0 +1,12 @@
+# 构建上下文只需要 collector/ scale/ scripts/ requirements.txt
+.venv/
+.tools/
+data/
+reports/
+.git/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.DS_Store
+*.swp

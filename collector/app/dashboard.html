@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>过磅采集 · 管道卡单排障控制台</title>
+<style>
+  :root {
+    --bg: #0b1020; --panel: #141a2e; --panel2: #1b2340; --line: #283257;
+    --txt: #e8ecf8; --muted: #93a0c6; --accent: #4f8cff; --ok: #2ecc8f;
+    --warn: #ffb020; --bad: #ff5d6c; --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+         background: radial-gradient(1200px 600px at 70% -10%, #1a2550 0%, var(--bg) 55%); color: var(--txt); }
+  header { padding: 18px 26px 12px; display:flex; flex-wrap:wrap; align-items:center; gap:14px; border-bottom:1px solid var(--line); }
+  header h1 { font-size: 20px; margin:0; letter-spacing:.5px; }
+  header .sub { color: var(--muted); font-size:13px; }
+  .badge { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border-radius:999px; font-size:12px;
+           border:1px solid var(--line); background: var(--panel2); font-family: var(--mono); }
+  .dot { width:8px; height:8px; border-radius:50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); box-shadow:0 0 8px var(--ok); }
+  .dot.warn { background: var(--warn); box-shadow:0 0 8px var(--warn); }
+  .dot.bad { background: var(--bad); box-shadow:0 0 8px var(--bad); animation: blink 1s infinite; }
+  @keyframes blink { 50% { opacity:.35; } }
+  main { padding: 18px 26px 60px; max-width: 1500px; margin:0 auto; }
+  .grid { display:grid; gap:14px; }
+  .cards { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+  .card { background: linear-gradient(180deg, var(--panel) 0%, #111830 100%); border:1px solid var(--line);
+          border-radius:14px; padding:14px 16px; }
+  .card .label { color: var(--muted); font-size:12px; margin-bottom:6px; }
+  .card .value { font-size:26px; font-weight:700; font-family: var(--mono); word-break: break-all; }
+  .card .value.small { font-size:15px; font-weight:600; }
+  .card .hint { color: var(--muted); font-size:11px; margin-top:4px; font-family: var(--mono); }
+  .cols { grid-template-columns: 1.15fr .85fr; align-items:start; }
+  @media (max-width: 1050px){ .cols { grid-template-columns: 1fr; } }
+  h2 { font-size:15px; margin:0 0 12px; display:flex; align-items:center; gap:8px; }
+  h2 .tag { font-size:11px; color: var(--muted); font-weight:400; }
+  .panel { background: var(--panel); border:1px solid var(--line); border-radius:14px; padding:16px 18px; margin-bottom:14px; }
+  .btnrow { display:flex; flex-wrap:wrap; gap:10px; }
+  button { appearance:none; border:1px solid var(--line); background: var(--panel2); color: var(--txt);
+           padding:9px 14px; border-radius:10px; font-size:13px; cursor:pointer; transition:.15s; font-weight:600; }
+  button:hover:not(:disabled) { border-color: var(--accent); transform: translateY(-1px); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button.primary { background: linear-gradient(180deg,#3f7bf6,#2f63d8); border-color:#4f8cff; }
+  button.danger { background: linear-gradient(180deg,#e8485c,#c93347); border-color:#ff5d6c; }
+  button.ok { background: linear-gradient(180deg,#27b982,#1f9c6e); border-color:#2ecc8f; }
+  button.warn { background: linear-gradient(180deg,#e8a52e,#c98a1c); border-color:#ffb020; color:#1a1300; }
+  select { background: var(--panel2); color: var(--txt); border:1px solid var(--line); border-radius:8px; padding:8px; font-size:13px; }
+  .btnstatus { font-size:12px; color: var(--muted); margin-top:10px; min-height:18px; font-family: var(--mono); white-space: pre-wrap; }
+  table { width:100%; border-collapse: collapse; font-size:12.5px; }
+  th, td { text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color: var(--muted); font-weight:600; font-size:11.5px; }
+  td.mono, .mono { font-family: var(--mono); }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11px; font-weight:700; }
+  .pill.ok { background: rgba(46,204,143,.15); color: var(--ok); border:1px solid rgba(46,204,143,.4); }
+  .pill.bad { background: rgba(255,93,108,.15); color: var(--bad); border:1px solid rgba(255,93,108,.4); }
+  .pill.warn { background: rgba(255,176,32,.15); color: var(--warn); border:1px solid rgba(255,176,32,.4); }
+  .pill.info { background: rgba(79,140,255,.15); color: var(--accent); border:1px solid rgba(79,140,255,.4); }
+  .timing { border-radius:12px; padding:14px 16px; margin:10px 0; border:1px solid var(--line); background: var(--panel2);
+            display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; }
+  .timing .big { font-size:34px; font-weight:800; color: var(--ok); font-family: var(--mono); }
+  .timing .big.zero { color: var(--warn); }
+  .twocol { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width: 900px){ .twocol { grid-template-columns:1fr; } }
+  .snap { border:1px solid var(--line); border-radius:12px; padding:12px 14px; background: var(--panel2); }
+  .snap h3 { margin:0 0 8px; font-size:13.5px; }
+  .snap.before { border-color: rgba(255,176,32,.45); }
+  .snap.after { border-color: rgba(46,204,143,.45); }
+  .numlist { max-height:210px; overflow:auto; font-family: var(--mono); font-size:11.5px; line-height:1.7; }
+  .numlist div { padding:1px 0; border-bottom: 1px dashed rgba(40,50,87,.6); }
+  .log { max-height:260px; overflow:auto; font-family: var(--mono); font-size:11.5px; line-height:1.65; }
+  .log .ev { color: var(--muted); }
+  .log .ev.kind-reader_paused, .log .ev.kind-debug_output_disabled { color: var(--warn); }
+  .log .ev.kind-backlog_drained, .log .ev.kind-replay_original { color: var(--ok); }
+  .log .ev.kind-debug_output_enabled { color: var(--accent); }
+  pre.trace { background:#0a0f22; border:1px solid var(--line); border-radius:10px; padding:10px 12px;
+              font-family: var(--mono); font-size:11px; overflow:auto; max-height:320px; white-space: pre-wrap; word-break: break-all; }
+  .muted { color: var(--muted); }
+  .kv { display:grid; grid-template-columns: 132px 1fr; gap:4px 10px; font-size:12.5px; }
+  .kv .k { color: var(--muted); }
+  .scroll { max-height: 300px; overflow:auto; }
+  a { color: var(--accent); }
+  .footer-note { color: var(--muted); font-size:12px; margin-top:8px; line-height:1.7; }
+  .spin { display:inline-block; width:12px; height:12px; border:2px solid rgba(255,255,255,.25); border-top-color:#fff;
+          border-radius:50%; animation: spin .8s linear infinite; vertical-align:-2px; margin-right:6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>⚖️ 过磅采集 · 管道卡单排障控制台</h1>
+    <div class="sub">FastAPI 排障页 ｜ 模拟地磅持续报送单号+重量 ｜ 调试管道写满 → strace 定位 → 在线停用 → 原进程补齐回执</div>
+  </div>
+  <span class="badge"><span id="pidDot" class="dot"></span>PID <b id="pid">—</b></span>
+  <span class="badge">运行 <b id="uptime">—</b></span>
+  <span class="badge">阶段 <b id="phase">—</b></span>
+  <span class="badge" id="dbgBadge"><span class="dot"></span>调试输出 —</span>
+</header>
+
+<main>
+  <!-- 实时指标 -->
+  <section class="grid cards" id="cards">
+    <div class="card"><div class="label">实际归档条数（tickets）</div><div class="value" id="cTickets">—</div><div class="hint">SQLite tickets 表行数，单号主键去重</div></div>
+    <div class="card"><div class="label">已发回执条数（receipts）</div><div class="value" id="cReceipts">—</div><div class="hint">receipts 表，每单一条</div></div>
+    <div class="card"><div class="label">积压待回执</div><div class="value" id="cPending">—</div><div class="hint">已归档但回执被管道拖住</div></div>
+    <div class="card"><div class="label">管道阻塞写线程</div><div class="value" id="cBlocked">—</div><div class="hint" id="cBlockedHint">os.write 停留时长</div></div>
+    <div class="card"><div class="label">调试管道 inode / 积压字节</div><div class="value small" id="cPipeInode">—</div><div class="hint" id="cPipeQueue">—</div></div>
+    <div class="card"><div class="label">地磅最近事件</div><div class="value small" id="cScale">—</div><div class="hint" id="cScaleHint">scale-events.jsonl</div></div>
+  </section>
+
+  <div class="grid cols" style="margin-top:14px">
+    <div>
+      <!-- 演练控制 -->
+      <section class="panel">
+        <h2>🎛️ 演练控制 <span class="tag">按钮调用的就是排障 API；自动化等价脚本见 scripts/run_drill.py</span></h2>
+        <div class="btnrow">
+          <button class="warn" id="btnPause">① 暂停调试读端</button>
+          <button id="btnResume">恢复调试读端（普通恢复）</button>
+          <button class="primary" id="btnTrace">🔍 抓取 strace 实测</button>
+          <select id="traceSec"><option value="8">8 秒</option><option value="16" selected>16 秒</option><option value="24">24 秒</option></select>
+          <button class="danger" id="btnDisable">② 网页停用调试输出</button>
+          <button class="ok" id="btnEnable">③ 恢复后重新启用调试输出</button>
+          <button id="btnReplay">↻ 重报卡单原单（经模拟地磅）</button>
+          <button id="btnReset">重置演练数据</button>
+        </div>
+        <div class="btnstatus" id="btnStatus">就绪。推荐顺序：① 暂停读端 → 等“积压/阻塞”上涨 → 点“抓取 strace”（抓取窗口内点②）→ 观察补齐 → 点“重报原单”→ 点③重新启用。</div>
+      </section>
+
+      <!-- 前后对照 -->
+      <section class="panel">
+        <h2>📊 切换前后对照 <span class="tag">停用调试输出(T0) 前后的 PID、回执单号、实际归档条数</span></h2>
+        <div id="timingBanner"></div>
+        <div class="twocol">
+          <div class="snap before">
+            <h3>🕓 切换前（暂停读端 / 卡单基线）</h3>
+            <div class="kv" id="beforeKv"><span class="k">数据</span><span class="muted">尚未建立基线（先点①暂停读端）</span></div>
+            <div style="margin-top:8px"><div class="label muted" style="font-size:11px">基线最近回执单号</div><div class="numlist" id="beforeList"></div></div>
+          </div>
+          <div class="snap after">
+            <h3>🕔 切换后（停用调试输出 / 补齐后）</h3>
+            <div class="kv" id="afterKv"><span class="k">数据</span><span class="muted">等待停用与补齐…</span></div>
+            <div style="margin-top:8px"><div class="label muted" style="font-size:11px">本次补回的积压回执（回执单号 ← 过磅单号 / 重量 / 等待）</div><div class="numlist" id="afterList"></div></div>
+          </div>
+        </div>
+        <div id="replayBox" style="margin-top:12px"></div>
+        <div id="verdictBox" style="margin-top:12px"></div>
+      </section>
+
+      <!-- 事件流 -->
+      <section class="panel">
+        <h2>📜 演练事件流 <span class="tag">drill_events / 内存环形记录</span></h2>
+        <div class="log" id="eventLog"></div>
+      </section>
+    </div>
+
+    <div>
+      <!-- strace 证据 -->
+      <section class="panel">
+        <h2>🔬 strace 实测定位 <span class="tag">真实系统调用记录解析</span></h2>
+        <div id="traceVerdict"></div>
+        <div class="btnrow" style="margin-bottom:10px">
+          <select id="traceSelect"></select>
+          <button id="btnAnalyze">解析所选记录</button>
+          <a class="badge" id="traceRawLink" href="#" target="_blank" style="text-decoration:none">查看原始日志</a>
+        </div>
+        <pre class="trace" id="traceSamples">暂无 strace 记录。卡单后点击“抓取 strace 实测”，或运行 scripts/native_run.sh（本机外部 strace 包装）。</pre>
+        <details style="margin-top:10px"><summary class="muted" style="cursor:pointer;font-size:12px">采集器 /proc/self/fd 管道映射</summary>
+          <pre class="trace" id="fdMap" style="margin-top:8px">—</pre></details>
+      </section>
+
+      <!-- 管道实时阻塞明细 -->
+      <section class="panel">
+        <h2>🧵 阻塞写线程明细 <span class="tag">debug_pipe 注册表（tid / 单号 / 停留 ms）</span></h2>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>TID</th><th>线程</th><th>过磅单号</th><th>fd→pipe</th><th>阻塞</th></tr></thead>
+            <tbody id="blockedRows"><tr><td colspan="5" class="muted">无阻塞</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 最近回执 -->
+      <section class="panel">
+        <h2>🧾 最近回执</h2>
+        <div class="scroll">
+          <table>
+            <thead><tr><th>回执单号</th><th>过磅单号</th><th>重量kg</th><th>等待ms</th></tr></thead>
+            <tbody id="receiptRows"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <section class="panel">
+    <h2>📖 机理与演练说明</h2>
+    <div class="footer-note">
+      1. 模拟地磅（compose 服务 <code>scale</code>）以约 6 单/秒、24 并发线程向 <code>POST /api/tickets</code> 报送含 <b>ticket_no</b> 与 <b>weight_kg</b> 的过磅单。<br>
+      2. 采集器受理顺序固定为 <b>SQLite 归档 → 写本地调试管道 → 生成回执</b>。暂停调试读端后，4096 字节管道在约二十余行调试记录后写满，请求线程同步阻塞在 <code>write(pipe)</code>，于是“单已归档、回执不回”。<br>
+      3. strace（<code>-f -tt -T -yy</code>）记录到工作线程对 <code>write(&lt;fd&gt;&lt;pipe:[inode]&gt;…)</code> 的长耗时/EPIPE，且 inode 与调试管道一致，即定位到拖住回执的管道。<br>
+      4. 网页“停用调试输出”关闭读端并置开关：阻塞写被内核以 EPIPE 唤醒，调试异常被吞掉，<b>同一 PID</b> 的原进程立刻补回全部积压回执并继续受理新单；读端始终保持暂停、进程未重启。<br>
+      5. 重报同一原单走地磅控制口 → 采集器主键幂等：tickets 行数不变、report_count+1、返回原回执。恢复后“重新启用调试输出”会建立新管道与新读线程。<br>
+      6. 自动化全流程：<code>docker compose --profile drill run --rm drill</code>；本机无 Docker 时用 <code>bash scripts/native_run.sh</code> 走同一套代码并产出 <code>reports/drill-report-*.md</code>。
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let busy = false;
+
+async function api(method, url, body) {
+  const opt = { method, headers: {} };
+  if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  const r = await fetch(url, opt);
+  let data = null;
+  try { data = await r.json(); } catch (e) { data = { raw: await r.text() }; }
+  if (!r.ok) throw new Error((data && (data.detail || data.error)) || ('HTTP ' + r.status));
+  return data;
+}
+function setBtnStatus(msg, isErr) { const el = $('btnStatus'); el.textContent = msg; el.style.color = isErr ? 'var(--bad)' : ''; }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function fmtMs(ms) { return ms == null ? '—' : (ms >= 1000 ? (ms/1000).toFixed(2) + ' s' : ms + ' ms'); }
+function pill(ok, okText, badText) { return ok ? `<span class="pill ok">${okText}</span>` : `<span class="pill bad">${badText}</span>`; }
+
+async function action(fn, busyMsg) {
+  if (busy) return; busy = true;
+  document.querySelectorAll('button').forEach(b => b.disabled = true);
+  setBtnStatus(busyMsg || '执行中…');
+  try { await fn(); setBtnStatus('完成 ✅  ' + new Date().toLocaleTimeString()); }
+  catch (e) { setBtnStatus('失败：' + e.message, true); }
+  finally { busy = false; document.querySelectorAll('button').forEach(b => b.disabled = false); refreshAll(); }
+}
+
+$('btnPause').onclick = () => action(() => api('POST','/api/debug/reader/pause'), '正在暂停调试读端…');
+$('btnResume').onclick = () => action(() => api('POST','/api/debug/reader/resume'), '正在恢复调试读端…');
+$('btnDisable').onclick = () => action(() => api('POST','/api/debug/output/disable'), '正在在线停用调试输出（关闭读端唤醒阻塞写）…');
+$('btnEnable').onclick  = () => action(() => api('POST','/api/debug/output/enable'), '正在重新启用调试输出（建立新管道）…');
+$('btnReset').onclick   = () => action(() => api('POST','/api/drill/reset'), '正在重置演练数据与管道…');
+$('btnReplay').onclick = () => action(async () => {
+  const r = await api('POST','/api/drill/replay-original', {});
+  setBtnStatus('重报结果：' + JSON.stringify(r.replay).slice(0, 400));
+}, '正在让模拟地磅重报卡单原单…');
+$('btnTrace').onclick = async () => {
+  // strace 采集耗时较长：只禁用本按钮，保留“停用调试输出”等其他按钮可在采集窗口内点击
+  const btn = $('btnTrace');
+  btn.disabled = true;
+  const sec = parseInt($('traceSec').value, 10);
+  setBtnStatus(`strace 采集中（${sec}s）… 现在仍可点击“② 网页停用调试输出”，以录到阻塞→EPIPE 全过程。`);
+  try {
+    const r = await api('POST','/api/drill/strace', { seconds: sec });
+    if (r.available === false) { setBtnStatus('strace 不可用：' + r.reason, true); }
+    else {
+      if (r.analysis) { renderTrace(r.analysis); lastAnalyzedTrace = r.trace_file; }
+      setBtnStatus('strace 采集完成：' + r.trace_file + '，解析出 ' + ((r.analysis && r.analysis.total_syscall_lines) || 0) + ' 行记录');
+    }
+  } catch (e) { setBtnStatus('strace 采集失败：' + e.message, true); }
+  finally { btn.disabled = false; refreshAll(); }
+};
+
+$('btnAnalyze').onclick = async () => {
+  const name = $('traceSelect').value;
+  if (!name) return;
+  try { const a = await api('GET', '/api/drill/trace/analyze?name=' + encodeURIComponent(name)); renderTrace(a); setBtnStatus('已解析 ' + name); }
+  catch (e) { setBtnStatus('解析失败：' + e.message, true); }
+};
+
+function renderStatus(s) {
+  $('pid').textContent = s.pid;
+  $('pidDot').className = 'dot ' + (s.phase === 'incident' ? (s.debug_pipe.blocked_count > 0 ? 'bad' : 'warn') : 'ok');
+  $('uptime').textContent = s.uptime_s + ' s';
+  const phaseMap = { idle:'空闲', incident:'卡单演练中', recovered:'已补齐', reenabled:'调试已恢复' };
+  $('phase').textContent = phaseMap[s.phase] || s.phase;
+  const dp = s.debug_pipe;
+  const dbg = $('dbgBadge');
+  if (!dp.enabled) { dbg.innerHTML = '<span class="dot bad"></span>调试输出已停用'; }
+  else if (dp.reader_paused) { dbg.innerHTML = '<span class="dot warn"></span>调试读端已暂停（管道积压）'; }
+  else { dbg.innerHTML = '<span class="dot ok"></span>调试输出正常'; }
+  $('cTickets').textContent = s.counts.tickets_archived;
+  $('cReceipts').textContent = s.counts.receipts_issued;
+  $('cPending').textContent = s.counts.pending_receipts;
+  $('cPending').style.color = s.counts.pending_receipts > 0 ? 'var(--bad)' : 'var(--ok)';
+  $('cBlocked').textContent = dp.blocked_count;
+  $('cBlocked').style.color = dp.blocked_count > 0 ? 'var(--bad)' : 'var(--txt)';
+  $('cBlockedHint').textContent = dp.oldest_block_ms ? `最久阻塞 ${fmtMs(dp.oldest_block_ms)}` : '无阻塞写';
+  $('cPipeInode').textContent = dp.pipe_inode ? ('pipe:[' + dp.pipe_inode + '] gen' + dp.generation) : '—';
+  $('cPipeQueue').textContent = `容量 ${dp.capacity}B ｜ 已写 ${dp.bytes_written}B ｜ 已读 ${dp.bytes_read}B ｜ 内核积压 ${dp.queued_bytes == null ? '—' : dp.queued_bytes + 'B'} ｜ EPIPE×${dp.epipe_count}`;
+  if (s.scale_last_event) {
+    const e = s.scale_last_event;
+    $('cScale').textContent = (e.kind || '') + ' ' + (e.ticket_no || '');
+    $('cScaleHint').textContent = e.ts_iso || e.ts || '';
+  }
+  // blocked rows
+  const tb = $('blockedRows');
+  if (!dp.blocked_writers || dp.blocked_writers.length === 0) {
+    tb.innerHTML = '<tr><td colspan="5" class="muted">无阻塞</td></tr>';
+  } else {
+    tb.innerHTML = dp.blocked_writers.map(w => `<tr>
+      <td class="mono">${w.tid}</td><td>${esc(w.thread)}</td><td class="mono">${esc(w.ticket_no)}</td>
+      <td class="mono">${w.fd}→pipe:[${w.pipe_inode}]</td>
+      <td style="color:var(--bad);font-weight:700">${fmtMs(w.blocked_ms)}</td></tr>`).join('');
+  }
+}
+
+function renderComparison(cmp) {
+  const s = cmp.state;
+  const b = s.baseline, inc = s.incident, rec = s.recovery, rep = s.replay, en = s.reenable;
+  // timing banner
+  const tb = $('timingBanner');
+  if (rec) {
+    tb.innerHTML = `<div class="timing">
+      <div><div class="label muted" style="font-size:12px">网页停用调试输出后，补齐 ${rec.flushed_count} 张积压回执所用时间</div>
+      <div class="big">${fmtMs(rec.catchup_server_ms)}</div></div>
+      <div class="muted" style="font-size:12.5px;line-height:1.8">
+        T0 停用：${inc && inc.disable ? esc(inc.disable.at_iso) : '—'}<br>
+        补齐完成：${esc(rec.recovered_at_iso)}<br>
+        进程 PID：<b class="mono">${rec.pid}</b>（与切换前 ${b ? b.pid : '—'} ${rec.pid === (b&&b.pid) ? '一致，原进程未重启 ✅' : '不一致 ⚠️'}）<br>
+        恢复后继续新归档：${rec.new_after_recovery_count} 张
+      </div></div>`;
+  } else if (inc && inc.disable) {
+    tb.innerHTML = `<div class="timing"><div class="big zero">等待补齐…</div><div class="muted">T0=${esc(inc.disable.at_iso)}，积压 ${inc.backlog_count} 张</div></div>`;
+  } else { tb.innerHTML = ''; }
+
+  // before snap
+  if (b) {
+    $('beforeKv').innerHTML = `
+      <span class="k">PID</span><span class="mono">${b.pid} ${pill(cmp.verdict.same_pid || !rec, '同一进程', 'PID 变化')}</span>
+      <span class="k">调试状态</span><span>${b.debug.reader_paused ? '<span class="pill warn">读端暂停</span>' : '<span class="pill info">读端正常</span>'} 输出${b.debug.enabled ? '启用' : '停用'} gen${b.debug.generation} pipe:[${b.debug.pipe_inode}]</span>
+      <span class="k">归档条数</span><span class="mono" style="font-size:16px;font-weight:700">${b.archive_count}</span>
+      <span class="k">回执条数</span><span class="mono">${b.receipt_count}</span>
+      <span class="k">基线时间</span><span class="mono">${esc(b.captured_at_iso)}</span>`;
+    $('beforeList').innerHTML = (b.recent_receipts || []).slice().reverse().map(r =>
+      `<div>${esc(r.receipt_no)} ← ${esc(r.ticket_no)} · ${r.weight_kg}kg · wait ${r.wait_ms}ms</div>`).join('') || '<div class="muted">无</div>';
+  }
+  // after snap
+  if (rec) {
+    $('afterKv').innerHTML = `
+      <span class="k">PID</span><span class="mono">${rec.pid} ${pill(rec.pid === (b&&b.pid), '原进程', 'PID 变化')}</span>
+      <span class="k">归档条数</span><span class="mono" style="font-size:16px;font-weight:700">${rec.archive_count_after}</span>
+      <span class="k">回执条数</span><span class="mono">${rec.receipt_count_after}</span>
+      <span class="k">补回回执</span><span class="mono" style="color:var(--ok);font-weight:700">${rec.flushed_count} 张</span>
+      <span class="k">补齐耗时</span><span class="mono" style="color:var(--ok)">${fmtMs(rec.catchup_server_ms)}</span>
+      <span class="k">重报去重</span><span>${rep ? pill(rep.target_rows_delta === 0 && rep.target_ticket_rows_after === 1, '原单仍 1 条', '去重异常!') : '<span class="muted">未重报</span>'}</span>
+      <span class="k">调试恢复</span><span>${en ? `<span class="pill ok">已重新启用 gen${en.generation} pipe:[${en.pipe_inode}]</span>` : '<span class="muted">尚未重新启用</span>'}</span>`;
+    $('afterList').innerHTML = rec.flushed.map(r =>
+      `<div>${esc(r.receipt_no)} ← ${esc(r.ticket_no)} · ${r.weight_kg}kg · 阻塞等待 <b style="color:var(--warn)">${r.wait_ms}ms</b></div>`).join('');
+  } else if (inc) {
+    $('afterKv').innerHTML = `<span class="k">积压清单</span><span>共 ${inc.backlog_count} 张待回执${inc.disable ? '，已停用，等待补齐' : '，尚未点停用'}</span>`;
+    $('afterList').innerHTML = inc.backlog.map(t =>
+      `<div>⏳ ${esc(t.ticket_no)} · ${t.weight_kg}kg · 归档于 ${esc(t.archived_at_iso)}</div>`).join('');
+  }
+  // replay box
+  if (rep) {
+    $('replayBox').innerHTML = `<div class="snap ${rep.ok ? 'after' : 'before'}">
+      <h3>↻ 重报原单核验：${esc(rep.ticket_no)}</h3>
+      <div class="kv">
+        <span class="k">重报方式</span><span>模拟地磅控制口 → POST /api/tickets（真实 HTTP 重报）；地磅 ACK：${esc(JSON.stringify(rep.scale_ack))}</span>
+        <span class="k">该单号归档行数</span><span class="mono">重报前 ${rep.target_ticket_rows_before} → 重报后 ${rep.target_ticket_rows_after}（Δ=${rep.target_rows_delta}，主键唯一，只留一条）</span>
+        <span class="k">全库归档条数</span><span class="mono">${rep.archive_rows_before} → ${rep.archive_rows_after}（全局 Δ=${rep.archive_rows_global_delta}，为窗口内地磅新报的其他单号）</span>
+        <span class="k">该单报送次数</span><span class="mono">report_count ${rep.report_count_before} → ${rep.report_count_after}</span>
+        <span class="k">回执</span><span class="mono">${esc(rep.receipt_no)}（幂等返回原回执）</span>
+        <span class="k">结论</span><span>${pill(rep.ok, '重报原单只留一条归档 ✅', '去重失败 ❌')}</span>
+      </div></div>`;
+  }
+  // verdict
+  const v = cmp.verdict || {};
+  const items = [
+    ['same_pid', '切换前后 PID 相同（原进程补回执）'],
+    ['backlog_flushed', '积压回执全部补回'],
+    ['replay_single_archive', '重报原单归档条数不增加'],
+    ['debug_reenabled', '恢复后调试输出可重新启用'],
+  ];
+  $('verdictBox').innerHTML = `<div class="btnrow">` + items.map(([k, label]) =>
+    `<span class="badge" style="padding:6px 12px">${v[k] ? '<span class="dot ok"></span>' : '<span class="dot" style="background:var(--muted)"></span>'} ${label}</span>`).join('')
+    + (v.all_pass ? `<span class="pill ok" style="padding:6px 12px">全部通过</span>` : '') + `</div>`;
+
+  // events
+  $('eventLog').innerHTML = (s.events || []).slice().reverse().map(e =>
+    `<div class="ev kind-${esc(e.kind)}">[${esc(e.iso || '')}] <b>${esc(e.kind)}</b> ${esc(e.detail || '')}</div>`).join('');
+
+  // receipts table
+  api('GET', '/api/receipts?limit=15').then(d => {
+    $('receiptRows').innerHTML = (d.receipts || []).slice().reverse().map(r =>
+      `<tr><td class="mono">${esc(r.receipt_no)}${r.duplicate ? ' <span class="pill info">重报</span>' : ''}</td>
+       <td class="mono">${esc(r.ticket_no)}</td><td>${r.weight_kg}</td>
+       <td style="color:${r.wait_ms > 1000 ? 'var(--bad)' : 'inherit'}">${r.wait_ms}</td></tr>`).join('');
+  }).catch(()=>{});
+}
+
+function renderTrace(a) {
+  if (!a) return;
+  const v = a.verdict;
+  if (v) {
+    const match = v.matches_debug_pipe ? '<span class="pill ok">与调试管道 inode 一致</span>' : '<span class="pill warn">候选管道</span>';
+    $('traceVerdict').innerHTML = `<div class="timing" style="margin:0 0 10px">
+      <div style="flex:1"><div style="font-weight:700;margin-bottom:4px">🎯 ${esc(v.conclusion)}</div>
+      <div class="muted mono" style="font-size:12px">pipe:[${v.culprit_pipe_inode}] · write 调用 ${v.write_calls} · 长阻塞/慢写 ${v.blocked_or_slow_calls} · EPIPE ${v.epipe_calls} · 最大阻塞 ${v.max_block_duration_s}s ${match}</div></div></div>`;
+  } else {
+    $('traceVerdict').innerHTML = `<div class="muted" style="font-size:12.5px">解析 ${a.trace_file || ''}：${a.total_syscall_lines || 0} 行系统调用，未发现长阻塞 pipe write。</div>`;
+  }
+  const lines = [];
+  (a.key_samples || []).slice(0, 18).forEach(s => {
+    lines.push(`${s.clock} ${s.tid} ${s.call} fd=${s.fd} -> ${s.target} => ${s.ret}  <${s.duration_s}s>\n   ${s.data_head || ''}`);
+  });
+  if (!lines.length && a.pipe_stats) {
+    a.pipe_stats.forEach(p => lines.push(`pipe:[${p.pipe_inode}] writes=${p.write_calls} slow=${p.blocked_or_slow} epipe=${p.epipe} max=${p.max_duration_s}s`));
+  }
+  $('traceSamples').textContent = lines.join('\n\n') || '（该记录中没有匹配的管道写阻塞样本）';
+}
+
+let lastAnalyzedTrace = null;
+async function analyzeTrace(name) {
+  if (!name) return;
+  $('traceSamples').textContent = '正在解析 ' + name + ' …';
+  try {
+    const a = await api('GET', '/api/drill/trace/analyze?name=' + encodeURIComponent(name));
+    renderTrace(a);
+    lastAnalyzedTrace = name;
+  } catch (e) {
+    $('traceSamples').textContent = '解析失败：' + e.message;
+  }
+}
+
+async function refreshEvidence() {
+  try {
+    const e = await api('GET', '/api/drill/evidence');
+    const sel = $('traceSelect');
+    const names = (e.traces || []).map(t => t.name);
+    const prev = sel.value || lastAnalyzedTrace;
+    sel.innerHTML = names.map(n => `<option ${n === prev ? 'selected' : ''}>${n}</option>`).join('');
+    const chosen = names.includes(prev) ? prev : (names[0] || '');
+    if (chosen) {
+      sel.value = chosen;
+      $('traceRawLink').href = '/api/drill/trace/raw?name=' + encodeURIComponent(chosen);
+      if (chosen !== lastAnalyzedTrace) analyzeTrace(chosen);
+    }
+    sel.onchange = () => {
+      $('traceRawLink').href = '/api/drill/trace/raw?name=' + encodeURIComponent(sel.value);
+      analyzeTrace(sel.value);
+    };
+    $('fdMap').textContent = e.fd_map || '暂无 fd 映射（触发一次 strace 采集即生成）';
+  } catch (e) { /* ignore */ }
+}
+
+async function refreshAll() {
+  try {
+    const s = await api('GET', '/api/status'); renderStatus(s);
+  } catch (e) { $('pid').textContent = '离线'; $('pidDot').className = 'dot bad'; }
+  try {
+    const cmp = await api('GET', '/api/drill/comparison'); renderComparison(cmp);
+  } catch (e) {}
+  refreshEvidence();
+}
+
+refreshAll();
+setInterval(refreshAll, 1000);
+</script>
+</body>
+</html>

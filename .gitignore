@@ -1,0 +1,17 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local runtime data (SQLite, jsonl, strace logs)
+data/
+.tools/
+
+# Drill artifacts (large raw traces); generated reports remain tracked
+reports/artifacts/
+reports/drill-result-*.json
+
+# OS/editor
+.DS_Store
+*.swp
